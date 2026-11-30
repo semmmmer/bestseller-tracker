@@ -17,7 +17,7 @@ $Utf8 = New-Object System.Text.UTF8Encoding($false)
 $RX   = [Text.RegularExpressions.RegexOptions]'Singleline'
 
 function Write-Log($msg) {
-    $line = '{0:yyyy-MM-dd HH:mm:ss} {1}' -f (Get-Date), $msg
+    $line = '{0:yyyy-MM-dd HH:mm:ss} KST {1}' -f [DateTime]::UtcNow.AddHours(9), $msg
     Write-Host $line
     [IO.File]::AppendAllText($LogFile, $line + "`r`n", $Utf8)
 }
@@ -117,7 +117,7 @@ function Get-EdgePath {
 function Get-RenderedHtml($url) {
     $browser = Get-EdgePath
     if (-not $browser) { throw 'Edge/Chrome not found' }
-    $prof = Join-Path $DataDir '.browser-profile'
+    $prof = Join-Path ([IO.Path]::GetTempPath()) 'bestseller-browser-profile'
     $out  = Join-Path ([IO.Path]::GetTempPath()) ('kyobo_' + [guid]::NewGuid().ToString('N') + '.html')
     $bargs = @('--headless=new', '--disable-gpu', '--no-first-run', '--virtual-time-budget=20000',
                "--user-data-dir=`"$prof`"", '--dump-dom', $url)
