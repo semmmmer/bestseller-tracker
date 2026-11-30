@@ -1,0 +1,54 @@
+# 매일 KST 10:00에 세 서점 베스트셀러를 수집하고, 결과를 저장소에 커밋한 뒤 GitHub Pages로 배포합니다.
+name: Collect bestsellers
+
+on:
+  schedule:
+    - cron: '0 1 * * *'     # 01:00 UTC = 10:00 KST
+  workflow_dispatch:         # Actions 탭에서 수동 실행
+  push:
+    branches: [main]
+    paths: ['index.html']    # 화면만 고쳤을 때는 수집 없이 배포만
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: collect-and-deploy
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Collect rankings
+        if: github.event_name != 'push'
+        shell: pwsh
+        run: ./collect.ps1
+        continue-on-error: true   # 한 서점이 실패해도 나머지는 저장·배포
+
+      - name: Commit data
+        if: github.event_name != 'push'
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/daily data/data.js
+          if git diff --cached --quiet; then
+            echo "No new data"
+          else
+            git commit -m "data: $(TZ=Asia/Seoul date +%F)"
+            git push
+          fi
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: .
+      - id: deploy
+        uses: actions/deploy-pages@v4
