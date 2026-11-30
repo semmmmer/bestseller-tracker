@@ -11,5 +11,5 @@
   {"k": "infant",     "name": "유아",       "top": 50, "kyobo": "domestic/41", "yes24": "001001027", "aladin": "13789", "labels": {"kyobo": "유아(0~7세)", "yes24": "유아",         "aladin": "유아"}},
   {"k": "children",   "name": "어린이",     "top": 50, "kyobo": "domestic/42", "yes24": "001001016", "aladin": "1108",  "labels": {"kyobo": "어린이(초등)", "yes24": "어린이",      "aladin": "어린이"}},
   {"k": "teen",       "name": "청소년",     "top": 50, "kyobo": "domestic/38", "yes24": "001001005", "aladin": "1137",  "labels": {"kyobo": "청소년",      "yes24": "청소년",       "aladin": "청소년"}},
-  {"k": "comics",     "name": "만화",       "top": 50, "kyobo": "domestic/47", "yes24": "001001008", "aladin": "2551",  "labels": {"kyobo": "만화",        "yes24": "만화",         "aladin": "만화/라이트노벨"}}
+  {"k": "elementary", "name": "초등참고서", "top": 50, "kyobo": "domestic/39", "yes24": "001001044", "aladin": "50246", "labels": {"kyobo": "초등참고서",  "yes24": "초등참고서",   "aladin": "초등학교참고서"}}
 ]

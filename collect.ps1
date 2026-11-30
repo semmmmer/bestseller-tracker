@@ -72,7 +72,8 @@ function Get-Yes24($code, $top) {
     $items = @()
     $page = 1
     while ($items.Count -lt $top -and $page -le 3) {
-        $html = Get-Html "https://www.yes24.com/Product/Category/BestSeller?categoryNumber=$code&pageNumber=$page&pageSize=24"
+        # daybestseller = previous day's sales (the default BestSeller page is a 7-day total)
+        $html = Get-Html "https://www.yes24.com/product/category/daybestseller?categoryNumber=$code&pageNumber=$page&pageSize=24"
         $blocks = $html -split '<li class="" data-goods-no="'
         if ($blocks.Count -lt 2) { break }
         foreach ($b in $blocks[1..($blocks.Count - 1)]) {
@@ -100,7 +101,8 @@ function Get-Aladin($cid, $top) {
     $items = @()
     $page = 1
     while ($items.Count -lt $top -and $page -le 3) {
-        $html = Get-Html "https://www.aladin.co.kr/shop/common/wbest.aspx?BestType=Bestseller&BranchType=1&CID=$cid&page=$page&cnt=1000&SortOrder=1"
+        # DailyBest = yesterday's bestsellers (BestType=Bestseller is the weekly list)
+        $html = Get-Html "https://www.aladin.co.kr/shop/common/wbest.aspx?BestType=DailyBest&BranchType=1&CID=$cid&page=$page&cnt=1000&SortOrder=1"
         $blocks = $html -split '<div class="ss_book_box" itemId="'
         if ($blocks.Count -lt 2) { break }
         foreach ($b in $blocks[1..($blocks.Count - 1)]) {

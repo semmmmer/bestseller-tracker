@@ -132,8 +132,8 @@ function catData(day,c){
 }
 function storeUrl(s,c){
   if(s==='kyobo') return 'https://store.kyobobook.co.kr/bestseller/online/daily'+(c.kyobo?'/'+c.kyobo:'');
-  if(s==='yes24') return 'https://www.yes24.com/Product/Category/BestSeller?categoryNumber='+c.yes24;
-  return 'https://www.aladin.co.kr/shop/common/wbest.aspx?BestType=Bestseller&BranchType=1&CID='+c.aladin;
+  if(s==='yes24') return 'https://www.yes24.com/product/category/daybestseller?categoryNumber='+c.yes24;
+  return 'https://www.aladin.co.kr/shop/common/wbest.aspx?BestType=DailyBest&BranchType=1&CID='+c.aladin;
 }
 
 function rankMap(data,store){const m=new Map();(data?.[store]||[]).forEach(b=>{const k=kOf(b);if(!m.has(k))m.set(k,b.rank)});return m}
@@ -200,7 +200,11 @@ async function render(){
   const data=catData(day,cat), prev=catData(prevDay,cat);
   $('#meta').textContent=`기록 ${DATES.length}일`+(day?` · 수집 ${day.collectedAt.replace('T',' ').slice(0,16)}`:'')+(prev?` · 변동은 ${prevDay.date} 대비`:'');
   if(!data){main.innerHTML=`<div class="empty">${DATES[idx]}에는 「${esc(catInfo().name)}」 분야 기록이 없어요.<br>분야별 기록은 분야 수집을 시작한 날부터 쌓입니다.</div>`;return}
-  main.innerHTML=view==='stores'?renderStores(data,prev):renderCommon(data);
+  // 2026-11-30부터 세 서점 모두 전일 판매 기준(일간) 순위. 그 전 예스24·알라딘은 주간 기준이었다.
+  const basis=DATES[idx]<'2026-11-30'
+    ?'<p class="note">※ 이 날짜의 예스24·알라딘 순위는 주간 기준입니다(교보문고는 일간). 2026-11-30부터 세 서점 모두 전일 판매 기준입니다.</p>'
+    :'<p class="note">세 서점 모두 전일 판매 기준 순위입니다 (교보문고 온라인 일간 · 예스24 일별 · 알라딘 어제 베스트).</p>';
+  main.innerHTML=basis+(view==='stores'?renderStores(data,prev):renderCommon(data));
 }
 
 async function openHistory(key,title){
