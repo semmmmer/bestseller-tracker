@@ -1,6 +1,8 @@
-# Bestseller collector: Kyobo / Yes24 / Aladin daily overall bestseller.
-# Usage: powershell -ExecutionPolicy Bypass -File collect.ps1 [-Top 50]
-param([int]$Top = 50)
+# Bestseller collector: Kyobo / Yes24 / Aladin daily bestsellers, overall + categories.
+# Categories and each store's category code live in categories.json.
+# Usage: powershell -ExecutionPolicy Bypass -File collect.ps1
+#   -NoCollect : skip scraping, only rebuild data/index.json and data/history.json
+param([switch]$NoCollect)
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -15,6 +17,7 @@ New-Item -ItemType Directory -Force $DayDir | Out-Null
 $UA   = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36'
 $Utf8 = New-Object System.Text.UTF8Encoding($false)
 $RX   = [Text.RegularExpressions.RegexOptions]'Singleline'
+$Stores = @('kyobo', 'yes24', 'aladin')
 
 function Write-Log($msg) {
     $line = '{0:yyyy-MM-dd HH:mm:ss} KST {1}' -f [DateTime]::UtcNow.AddHours(9), $msg
@@ -22,10 +25,15 @@ function Write-Log($msg) {
     [IO.File]::AppendAllText($LogFile, $line + "`r`n", $Utf8)
 }
 
+# ForEach-Object unrolls JSON arrays (Windows PowerShell 5.1 returns them as one object).
+function Read-Json($path) { [IO.File]::ReadAllText($path, $Utf8) | ConvertFrom-Json | ForEach-Object { $_ } }
+function Save-Json($obj, $path) {
+    [IO.File]::WriteAllText($path, ($obj | ConvertTo-Json -Depth 8 -Compress), $Utf8)
+}
+
 function Get-Html($url) {
     $r = Invoke-WebRequest -Uri $url -UserAgent $UA -UseBasicParsing -TimeoutSec 40
-    $bytes = $r.RawContentStream.ToArray()
-    return [Text.Encoding]::UTF8.GetString($bytes)
+    return [Text.Encoding]::UTF8.GetString($r.RawContentStream.ToArray())
 }
 
 function Clear-Html($s) {
@@ -41,13 +49,32 @@ function Get-M($text, $pattern, $group = 1) {
     if ($m.Success) { return $m.Groups[$group].Value } else { return '' }
 }
 
+# Stores write titles differently; this key lets us match the same book across stores.
+# Must stay identical to keyOf() in index.html.
+function Get-BookKey($title) {
+    $t = "$title".ToLowerInvariant()
+    # Non-ASCII chars are built from code points so the file stays ASCII-only
+    # (Windows PowerShell 5.1 misreads UTF-8 scripts without a BOM).
+    $gwon = [string][char]0xAD8C; $dash = [string][char]0x2013
+    $ga = [string][char]0xAC00; $hih = [string][char]0xD7A3
+    $vol = Get-M $t ('(\d+)\s*(' + $gwon + ')?\s*$')
+    $base = [regex]::Replace($t, '[\(\[\{<].*?[\)\]\}>]', '')
+    $base = [regex]::Split($base, '\s[:\-' + $dash + ']\s|:')[0]
+    $base = [regex]::Replace($base, '[^0-9a-z' + $ga + '-' + $hih + ']', '')
+    if ($script:DropRx) { $base = [regex]::Replace($base, $script:DropRx, '') }
+    if ($vol -and -not $base.EndsWith($vol)) { $base += $vol }
+    if (-not $base) { $base = $t }
+    return $base
+}
+
 # ---------------- Yes24 ----------------
-function Get-Yes24 {
+function Get-Yes24($code, $top) {
     $items = @()
     $page = 1
-    while ($items.Count -lt $Top -and $page -le 5) {
-        $html = Get-Html "https://www.yes24.com/Product/Category/BestSeller?categoryNumber=001&pageNumber=$page&pageSize=24"
+    while ($items.Count -lt $top -and $page -le 3) {
+        $html = Get-Html "https://www.yes24.com/Product/Category/BestSeller?categoryNumber=$code&pageNumber=$page&pageSize=24"
         $blocks = $html -split '<li class="" data-goods-no="'
+        if ($blocks.Count -lt 2) { break }
         foreach ($b in $blocks[1..($blocks.Count - 1)]) {
             $rank = Get-M $b '<em class="ico rank">(\d+)</em>'
             $title = Get-M $b 'class="gd_name"[^>]*>(.*?)</a>'
@@ -57,25 +84,25 @@ function Get-Yes24 {
                 rank      = [int]$rank
                 id        = $id
                 title     = Clear-Html $title
-                author    = (Clear-Html (Get-M $b '<span class="authPub info_auth"[^>]*>(.*?)</span>'))
+                author    = Clear-Html (Get-M $b '<span class="authPub info_auth"[^>]*>(.*?)</span>')
                 publisher = Clear-Html (Get-M $b '<span class="authPub info_pub"[^>]*>(.*?)</span>')
-                price     = (Get-M $b '<em class="yes_b">([\d,]+)</em>') -replace ',', ''
                 cover     = Get-M $b 'data-original="([^"]+)"'
                 url       = "https://www.yes24.com/product/goods/$id"
             }
         }
         $page++
     }
-    return @($items | Sort-Object { $_.rank } -Unique | Select-Object -First $Top)
+    return @($items | Sort-Object { $_.rank } -Unique | Select-Object -First $top)
 }
 
 # ---------------- Aladin ----------------
-function Get-Aladin {
+function Get-Aladin($cid, $top) {
     $items = @()
     $page = 1
-    while ($items.Count -lt $Top -and $page -le 3) {
-        $html = Get-Html "https://www.aladin.co.kr/shop/common/wbest.aspx?BestType=Bestseller&BranchType=1&CID=0&page=$page&cnt=1000&SortOrder=1"
+    while ($items.Count -lt $top -and $page -le 3) {
+        $html = Get-Html "https://www.aladin.co.kr/shop/common/wbest.aspx?BestType=Bestseller&BranchType=1&CID=$cid&page=$page&cnt=1000&SortOrder=1"
         $blocks = $html -split '<div class="ss_book_box" itemId="'
+        if ($blocks.Count -lt 2) { break }
         foreach ($b in $blocks[1..($blocks.Count - 1)]) {
             $rank = Get-M $b '<div style="text-align: center;">(\d+)\.</div>'
             $title = Get-M $b 'class="bo3">(.*?)</a>'
@@ -83,26 +110,23 @@ function Get-Aladin {
             $id = Get-M $b '^(\d+)"'
             $meta = Get-M $b '<li>((?:(?!</li>).)*?(?:AuthorSearch|PublisherSearch)(?:(?!</li>).)*)</li>'
             $parts = @((Clear-Html $meta) -split '\s*\|\s*')
-            $author = if ($parts.Count -ge 1) { $parts[0] } else { '' }
-            $pub    = if ($parts.Count -ge 2) { $parts[1] } else { '' }
             $items += [ordered]@{
                 rank      = [int]$rank
                 id        = $id
                 title     = Clear-Html $title
-                author    = $author
-                publisher = $pub
-                price     = (Get-M $b 'class="ss_p2"\s*><em>([\d,]+)') -replace ',', ''
+                author    = if ($parts.Count -ge 1) { $parts[0] } else { '' }
+                publisher = if ($parts.Count -ge 2) { $parts[1] } else { '' }
                 cover     = Get-M $b 'src="([^"]+)" class="front_cover"'
                 url       = "https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=$id"
             }
         }
         $page++
     }
-    return @($items | Sort-Object { $_.rank } -Unique | Select-Object -First $Top)
+    return @($items | Sort-Object { $_.rank } -Unique | Select-Object -First $top)
 }
 
 # ---------------- Kyobo ----------------
-# Kyobo renders its list with JavaScript, so we let Edge render the page
+# Kyobo renders its list with JavaScript, so we let Edge/Chrome render the page
 # (headless, like a normal visit) and read the resulting HTML.
 function Get-EdgePath {
     $c = @($env:CHROME_PATH,
@@ -122,19 +146,21 @@ function Get-RenderedHtml($url) {
     $bargs = @('--headless=new', '--disable-gpu', '--no-first-run', '--virtual-time-budget=20000',
                "--user-data-dir=`"$prof`"", '--dump-dom', $url)
     if ($IsLinux) { $bargs = @('--no-sandbox', '--disable-dev-shm-usage') + $bargs }
-    $p = Start-Process -FilePath $browser -ArgumentList $bargs -RedirectStandardOutput $out `
-         -RedirectStandardError ($out + '.err') -NoNewWindow -Wait -PassThru
+    Start-Process -FilePath $browser -ArgumentList $bargs -RedirectStandardOutput $out `
+        -RedirectStandardError ($out + '.err') -NoNewWindow -Wait | Out-Null
     $html = [IO.File]::ReadAllText($out, [Text.Encoding]::UTF8)
     Remove-Item $out, ($out + '.err') -ErrorAction SilentlyContinue
     return $html
 }
 
-function Get-Kyobo {
+function Get-Kyobo($path, $top) {
     $items = @()
     $seen = @{}
+    $base = 'https://store.kyobobook.co.kr/bestseller/online/daily'
+    if ($path) { $base += "/$path" }
     $page = 1
-    while ($items.Count -lt $Top -and $page -le 5) {
-        $html = Get-RenderedHtml "https://store.kyobobook.co.kr/bestseller/online/daily?page=$page"
+    while ($items.Count -lt $top -and $page -le 3) {
+        $html = Get-RenderedHtml "$base`?page=$page"
         $covers = @{}
         foreach ($m in [regex]::Matches($html, 'detail/(S\d+)"><div[^>]*><img[^>]*?src="([^"]+)"', $RX)) {
             if (-not $covers[$m.Groups[1].Value]) { $covers[$m.Groups[1].Value] = $m.Groups[2].Value }
@@ -146,17 +172,14 @@ function Get-Kyobo {
             $tHtml = $m.Groups[2].Value
             if ($tHtml -match '<img|<svg' -or $seen[$id]) { continue }
             $tHtml = [regex]::Replace($tHtml, '<span[^>]*>.*?</span>', '', $RX)   # drop badges (pre-order etc.)
-            $meta = $m.Groups[3].Value
-            $date = Get-M $meta '<span class="date">([^<]*)</span>'
-            $meta = [regex]::Replace($meta, '<span class="date">[^<]*</span>', '')
+            $meta = [regex]::Replace($m.Groups[3].Value, '<span class="date">[^<]*</span>', '')
             $parts = @((Clear-Html $meta) -split ('\s*' + [char]0xB7 + '\s*') | Where-Object { $_ })
             $cover = $covers[$id]
-            $isbn = Get-M $cover '/pdt/(\d{10,13})'
             $seen[$id] = $true
             $items += [ordered]@{
                 rank      = $items.Count + 1
                 id        = $id
-                isbn      = $isbn
+                isbn      = Get-M $cover '/pdt/(\d{10,13})'
                 title     = Clear-Html $tHtml
                 author    = if ($parts.Count -ge 1) { $parts[0] } else { '' }
                 publisher = if ($parts.Count -ge 2) { $parts[1] } else { '' }
@@ -167,37 +190,84 @@ function Get-Kyobo {
         if ($items.Count -eq $before) { break }   # page gave nothing new
         $page++
     }
-    return @($items | Select-Object -First $Top)
+    return @($items | Select-Object -First $top)
 }
 
 # ---------------- main ----------------
+$rules = [IO.File]::ReadAllText((Join-Path $Root 'match-rules.json'), $Utf8) | ConvertFrom-Json
+$script:DropRx = (@($rules.dropWords) | ForEach-Object { [regex]::Escape($_) }) -join '|'
+$cats =@(Read-Json (Join-Path $Root 'categories.json'))
+if ($NoCollect) { $cats = @() }
+
 # Always use Korean time, even on servers running in UTC (e.g. GitHub Actions).
 $nowKst = [DateTime]::UtcNow.AddHours(9)
-$today = $nowKst.ToString('yyyy-MM-dd')
-$result = [ordered]@{ date = $today; collectedAt = $nowKst.ToString('s'); stores = [ordered]@{} }
-$ok = 0
-foreach ($s in @(@('kyobo', 'Get-Kyobo'), @('yes24', 'Get-Yes24'), @('aladin', 'Get-Aladin'))) {
-    $name = $s[0]
-    try {
-        $list = & $s[1]
-        if ($list.Count -eq 0) { throw 'no items parsed (page layout may have changed)' }
-        $result.stores[$name] = $list
-        Write-Log "$name OK ($($list.Count) items)"
-        $ok++
-    } catch {
-        $result.stores[$name] = @()
-        Write-Log "$name FAILED: $($_.Exception.Message)"
+$today  = $nowKst.ToString('yyyy-MM-dd')
+$result = [ordered]@{ date = $today; collectedAt = $nowKst.ToString('s'); categories = [ordered]@{} }
+$ok = 0; $fail = 0
+foreach ($c in $cats) {
+    $block = [ordered]@{}
+    foreach ($s in $Stores) {
+        try {
+            $list = switch ($s) {
+                'kyobo'  { Get-Kyobo  $c.kyobo  $c.top }
+                'yes24'  { Get-Yes24  $c.yes24  $c.top }
+                'aladin' { Get-Aladin $c.aladin $c.top }
+            }
+            if ($list.Count -eq 0) { throw 'no items parsed (page layout may have changed)' }
+            $block[$s] = $list
+            $ok++
+        } catch {
+            $block[$s] = @()
+            $fail++
+            Write-Log "$($c.k)/$s FAILED: $($_.Exception.Message)"
+        }
     }
+    $result.categories[$c.k] = $block
+    Write-Log ("{0}: kyobo {1}, yes24 {2}, aladin {3}" -f $c.k, $block.kyobo.Count, $block.yes24.Count, $block.aladin.Count)
 }
 
-if ($ok -gt 0) {
-    $json = $result | ConvertTo-Json -Depth 6 -Compress
-    [IO.File]::WriteAllText((Join-Path $DayDir "$today.json"), $json, $Utf8)
+if ($ok -gt 0) { Save-Json $result (Join-Path $DayDir "$today.json") }
+
+# ---- index.json: categories + list of dates (the page reads this first) ----
+$dates = @(Get-ChildItem $DayDir -Filter '*.json' | Sort-Object Name | ForEach-Object { $_.BaseName })
+$allCats = @(Read-Json (Join-Path $Root 'categories.json'))
+Save-Json ([ordered]@{ updated = $nowKst.ToString('s'); categories = $allCats; dates = $dates }) (Join-Path $DataDir 'index.json')
+
+# ---- history.json: per date, per category/store, the ranked list of book keys ----
+# Small enough to load at once for the rank-trend chart.
+function Get-DayRanks($day) {
+    $row = [ordered]@{}
+    $catsObj = $day.categories
+    if (-not $catsObj -and $day.stores) { $catsObj = [pscustomobject]@{ all = $day.stores } }   # old format
+    if (-not $catsObj) { return $row }
+    foreach ($cp in $catsObj.PSObject.Properties) {
+        foreach ($sp in $cp.Value.PSObject.Properties) {
+            $keys = @($sp.Value | ForEach-Object { Get-BookKey $_.title })
+            if ($keys.Count) { $row["$($cp.Name)|$($sp.Name)"] = ($keys -join '|') }
+        }
+    }
+    return $row
 }
 
-# Rebuild data.js so dashboard.html can open straight from disk.
-$files = Get-ChildItem $DayDir -Filter '*.json' | Sort-Object Name
-$all = ($files | ForEach-Object { [IO.File]::ReadAllText($_.FullName, $Utf8) }) -join ",`n"
-[IO.File]::WriteAllText((Join-Path $DataDir 'data.js'), "window.BEST_DATA=[`n$all`n];", $Utf8)
-Write-Log "done: $ok/3 stores, $($files.Count) days stored"
-if ($ok -lt 3) { exit 1 }
+# Normally only today's row is added. If match-rules.json changed (or there is no
+# history yet), every day is rebuilt so all keys follow the current rules.
+$histPath = Join-Path $DataDir 'history.json'
+$rulesTag = $script:DropRx
+$hist = [ordered]@{}
+$old = if (Test-Path $histPath) { Read-Json $histPath } else { $null }
+if ($old -and $old._rules -eq $rulesTag) {
+    foreach ($p in $old.PSObject.Properties) { if ($p.Name -ne '_rules') { $hist[$p.Name] = $p.Value } }
+    if ($ok -gt 0) { $hist[$today] = Get-DayRanks (Read-Json (Join-Path $DayDir "$today.json")) }
+} else {
+    Write-Log 'rebuilding history.json'
+    foreach ($d in $dates) { $hist[$d] = Get-DayRanks (Read-Json (Join-Path $DayDir "$d.json")) }
+}
+$sorted = [ordered]@{ _rules = $rulesTag }
+foreach ($k in ($hist.Keys | Sort-Object)) { $sorted[$k] = $hist[$k] }
+Save-Json $sorted $histPath
+
+# data.js (old single-file format) is no longer used.
+Remove-Item (Join-Path $DataDir 'data.js') -ErrorAction SilentlyContinue
+
+Write-Log "done: $ok ok, $fail failed, $($dates.Count) days stored"
+if ($fail -gt 0) { exit 1 }
