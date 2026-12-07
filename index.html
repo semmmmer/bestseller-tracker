@@ -55,7 +55,15 @@ td.n{text-align:center;font-variant-numeric:tabular-nums;font-weight:600}
 tr.row{cursor:pointer} tr.row:hover{background:var(--bg)}
 .empty{padding:60px 20px;text-align:center;color:var(--sub)}
 .note{color:var(--sub);font-size:12px;margin:0 0 10px}
-dialog{border:none;border-radius:14px;background:var(--panel);color:var(--ink);width:min(760px,94vw);padding:20px}
+dialog{border:none;border-radius:14px;background:var(--panel);color:var(--ink);width:min(980px,94vw);padding:20px}
+.dgrid{display:grid;grid-template-columns:220px minmax(0,1fr);gap:22px;align-items:start}
+@media (max-width:700px){.dgrid{grid-template-columns:1fr}.bigcv{max-width:220px;margin:0 auto}}
+.bigcv{display:block;width:100%;border-radius:6px;background:var(--line);box-shadow:0 6px 24px rgba(0,0,0,.25);cursor:zoom-in;aspect-ratio:2/3;object-fit:cover}
+.bigcv.loaded{aspect-ratio:auto;object-fit:contain}
+.zoomhint{font-size:11px;color:var(--sub);text-align:center;margin-top:6px}
+#lightbox{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.85);display:none;align-items:center;justify-content:center;cursor:zoom-out;padding:16px}
+#lightbox.on{display:flex}
+#lightbox img{max-width:100%;max-height:100%;object-fit:contain;border-radius:4px;box-shadow:0 10px 40px rgba(0,0,0,.5)}
 dialog::backdrop{background:rgba(0,0,0,.45)}
 .legend{display:flex;gap:14px;font-size:12px;color:var(--sub);margin:6px 0 10px}
 .legend span::before{content:"";display:inline-block;width:10px;height:3px;margin-right:5px;vertical-align:middle;background:var(--c)}
@@ -84,15 +92,25 @@ svg text{fill:var(--sub);font-size:11px}
 <main id="main"><div class="empty">불러오는 중…</div></main>
 
 <dialog id="dlg">
-  <div style="display:flex;justify-content:space-between;gap:10px">
-    <div><h3 id="dTitle" style="margin:0 0 4px"></h3><div id="dSub" class="au"></div></div>
-    <button onclick="dlg.close()">닫기</button>
+  <div class="dgrid">
+    <div>
+      <img id="dCover" class="bigcv" alt="" referrerpolicy="no-referrer">
+      <div class="zoomhint">표지를 누르면 크게 볼 수 있어요</div>
+    </div>
+    <div style="min-width:0">
+      <div style="display:flex;justify-content:space-between;gap:10px">
+        <div style="min-width:0"><h3 id="dTitle" style="margin:0 0 4px"></h3><div id="dSub" class="au" style="white-space:normal"></div></div>
+        <button onclick="dlg.close()" style="flex:none;align-self:flex-start">닫기</button>
+      </div>
+      <div class="legend">
+        <span style="--c:var(--kyobo)">교보문고</span><span style="--c:var(--yes24)">예스24</span><span style="--c:var(--aladin)">알라딘</span>
+      </div>
+      <div id="chart"></div>
+      <div class="links" id="dLinks"></div>
+    </div>
   </div>
-  <div class="legend">
-    <span style="--c:var(--kyobo)">교보문고</span><span style="--c:var(--yes24)">예스24</span><span style="--c:var(--aladin)">알라딘</span>
-  </div>
-  <div id="chart"></div>
-  <div class="links" id="dLinks"></div>
+  <!-- 모달 창 위에 보이도록 dialog 안에 둔다 -->
+  <div id="lightbox" title="닫기"><img id="lbImg" alt="" referrerpolicy="no-referrer"></div>
 </dialog>
 
 <script>
@@ -207,6 +225,29 @@ async function render(){
   main.innerHTML=basis+(view==='stores'?renderStores(data,prev):renderCommon(data));
 }
 
+// 목록의 작은 표지 주소를 서점이 제공하는 큰 표지 주소로 바꾼다
+function bigCoverUrl(store,u){
+  if(!u) return '';
+  if(store==='kyobo') return u.replace(/fit-in\/\d+x0/,'fit-in/800x0');
+  if(store==='yes24') return u.replace(/\/[LMS]$/,'/XL');
+  if(store==='aladin') return u.replace(/\/cover\d+\//,'/cover500/');
+  return u;
+}
+// 큰 표지 → 다른 서점 큰 표지 → 원래 작은 표지 순서로, 열리는 것을 쓴다
+function showCover(found){
+  const order=['yes24','kyobo','aladin'];
+  found.sort((a,b)=>order.indexOf(a[0])-order.indexOf(b[0]));
+  const urls=[...found.map(([s,b])=>bigCoverUrl(s,b.cover)),...found.map(([,b])=>b.cover)].filter((u,i,a)=>u&&a.indexOf(u)===i);
+  const img=$('#dCover'); let i=0;
+  img.classList.remove('loaded'); img.style.visibility=urls.length?'visible':'hidden';
+  img.onload=()=>img.classList.add('loaded');
+  img.onerror=()=>{i++; if(i<urls.length) img.src=urls[i]; else img.style.visibility='hidden'};
+  img.removeAttribute('src'); if(urls.length) img.src=urls[0];
+}
+$('#dCover').onclick=()=>{const s=$('#dCover').currentSrc;if(!s)return;$('#lbImg').src=s;$('#lightbox').classList.add('on')};
+$('#lightbox').onclick=()=>$('#lightbox').classList.remove('on');
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('#lightbox').classList.contains('on')){e.preventDefault();$('#lightbox').classList.remove('on')}},true);
+
 async function openHistory(key,title){
   const c=catInfo();
   $('#dTitle').textContent=title; $('#dSub').textContent=`${c.name} 분야 순위 추이`;
@@ -214,6 +255,7 @@ async function openHistory(key,title){
   $('#dlg').showModal();
   const data=catData(await loadDay(idx),cat)||{};
   const book=STORES.map(s=>(data[s.k]||[]).find(b=>kOf(b)===key)).find(Boolean);
+  showCover(STORES.map(s=>[s.k,(data[s.k]||[]).find(b=>kOf(b)===key)]).filter(x=>x[1]));
   if(book) $('#dSub').textContent=`${book.author} · ${book.publisher} — ${c.name} 분야 순위 추이`;
   $('#dLinks').innerHTML=STORES.map(s=>{const b=(data[s.k]||[]).find(x=>kOf(x)===key);return b?`<a href="${esc(b.url)}" target="_blank" rel="noopener">${s.name}에서 보기 ↗</a>`:''}).join('');
   if(!HIST) HIST=await getJSON('data/history.json').catch(()=>({}));
