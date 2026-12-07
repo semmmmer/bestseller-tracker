@@ -31,9 +31,18 @@ function Save-Json($obj, $path) {
     [IO.File]::WriteAllText($path, ($obj | ConvertTo-Json -Depth 8 -Compress), $Utf8)
 }
 
+# Retries a few times: store sites occasionally stall for one request.
 function Get-Html($url) {
-    $r = Invoke-WebRequest -Uri $url -UserAgent $UA -UseBasicParsing -TimeoutSec 40
-    return [Text.Encoding]::UTF8.GetString($r.RawContentStream.ToArray())
+    for ($try = 1; ; $try++) {
+        try {
+            $r = Invoke-WebRequest -Uri $url -UserAgent $UA -UseBasicParsing -TimeoutSec 60
+            return [Text.Encoding]::UTF8.GetString($r.RawContentStream.ToArray())
+        } catch {
+            if ($try -ge 3) { throw }
+            Write-Log "retry $try for $url ($($_.Exception.Message))"
+            Start-Sleep -Seconds (10 * $try)
+        }
+    }
 }
 
 function Clear-Html($s) {

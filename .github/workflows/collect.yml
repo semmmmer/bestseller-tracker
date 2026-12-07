@@ -48,12 +48,12 @@ jobs:
             git push
           fi
 
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: .
       - id: deploy
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
 
       # 일부 분야/서점 수집이 실패했으면 배포 후 실행을 '실패'로 표시해 알림 메일이 가게 한다
       - name: Report partial failure
