@@ -7,7 +7,7 @@ on:
   workflow_dispatch:         # Actions 탭에서 수동 실행
   push:
     branches: [main]
-    paths: ['index.html', 'match-rules.json']   # 화면만 고쳤을 때는 수집 없이 배포만
+    paths: ['index.html', 'match-rules.json', 'data/**']   # 화면 수정·PC에서 채운 데이터는 수집 없이 배포만
 
 permissions:
   contents: write

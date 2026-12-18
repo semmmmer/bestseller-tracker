@@ -2,7 +2,9 @@
 # Categories and each store's category code live in categories.json.
 # Usage: powershell -ExecutionPolicy Bypass -File collect.ps1
 #   -NoCollect : skip scraping, only rebuild data/index.json and data/history.json
-param([switch]$NoCollect)
+#   -Only aladin : collect only the named stores (comma-separated); others keep today's saved lists
+# If today's file already exists, any store that is skipped or fails keeps its saved list.
+param([switch]$NoCollect, [string[]]$Only)
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -215,9 +217,17 @@ $nowKst = [DateTime]::UtcNow.AddHours(9)
 $today  = $nowKst.ToString('yyyy-MM-dd')
 $result = [ordered]@{ date = $today; collectedAt = $nowKst.ToString('s'); categories = [ordered]@{} }
 $ok = 0; $fail = 0
+$todayFile = Join-Path $DayDir "$today.json"
+$prev = $null
+if (Test-Path $todayFile) { $prev = (Read-Json $todayFile).categories }
+$want = @($Stores)
+if ($Only) { $want = @($Only | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim().ToLower() } | Where-Object { $_ }) }
 foreach ($c in $cats) {
     $block = [ordered]@{}
     foreach ($s in $Stores) {
+        $saved = @()
+        if ($prev -and $prev.($c.k) -and $prev.($c.k).$s) { $saved = @($prev.($c.k).$s) }
+        if ($want -notcontains $s) { $block[$s] = $saved; continue }
         try {
             $list = switch ($s) {
                 'kyobo'  { Get-Kyobo  $c.kyobo  $c.top }
@@ -228,16 +238,18 @@ foreach ($c in $cats) {
             $block[$s] = $list
             $ok++
         } catch {
-            $block[$s] = @()
+            $block[$s] = $saved
             $fail++
-            Write-Log "$($c.k)/$s FAILED: $($_.Exception.Message)"
+            $kept = ''
+            if ($saved.Count) { $kept = " (kept $($saved.Count) saved earlier today)" }
+            Write-Log "$($c.k)/$s FAILED: $($_.Exception.Message)$kept"
         }
     }
     $result.categories[$c.k] = $block
     Write-Log ("{0}: kyobo {1}, yes24 {2}, aladin {3}" -f $c.k, $block.kyobo.Count, $block.yes24.Count, $block.aladin.Count)
 }
 
-if ($ok -gt 0) { Save-Json $result (Join-Path $DayDir "$today.json") }
+if ($ok -gt 0) { Save-Json $result $todayFile }
 
 # ---- index.json: categories + list of dates (the page reads this first) ----
 $dates = @(Get-ChildItem $DayDir -Filter '*.json' | Sort-Object Name | ForEach-Object { $_.BaseName })
